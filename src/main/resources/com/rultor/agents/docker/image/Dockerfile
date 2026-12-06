@@ -17,9 +17,9 @@ ENV LANG en_US.UTF-8
 ENV LANGUAGE en_US.UTF-8
 
 # SSHD
-RUN mkdir /var/run/sshd && \
+RUN mkdir -p /var/run/sshd && \
     chmod 0755 /var/run/sshd
-RUN mkdir /root/.ssh && ssh-keygen -f /root/.ssh/id_rsa -N ''
+RUN mkdir -p /root/.ssh && ssh-keygen -f /root/.ssh/id_rsa -N ''
 RUN cat /root/.ssh/id_rsa.pub >> /root/.ssh/authorized_keys && chmod 600 \
     /root/.ssh/authorized_keys
 EXPOSE 22
