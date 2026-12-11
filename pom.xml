@@ -89,7 +89,7 @@
     <dependency>
       <groupId>jakarta.xml.bind</groupId>
       <artifactId>jakarta.xml.bind-api</artifactId>
-      <version>4.0.5</version>
+      <version>4.0.6</version>
       <scope>runtime</scope>
     </dependency>
     <dependency>
@@ -418,6 +418,7 @@
     <dependency>
       <groupId>net.sf.saxon</groupId>
       <artifactId>Saxon-HE</artifactId>
+      <!-- Saxon 13 requires Java 17; keep the Java 11 compatible release. -->
       <version>12.10</version>
       <scope>runtime</scope>
     </dependency>
@@ -522,7 +523,7 @@
         <plugin>
           <groupId>org.codehaus.mojo</groupId>
           <artifactId>exec-maven-plugin</artifactId>
-          <version>3.7.0</version>
+          <version>3.8.0</version>
         </plugin>
         <plugin>
           <artifactId>maven-failsafe-plugin</artifactId>
