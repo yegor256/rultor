@@ -391,6 +391,343 @@ final class StartsRequestTest {
     }
 
     /**
+     * StartsRequest exports env values double-quoted, so the shell that
+     * runs the script expands references like $REF inside them.
+     *
+     * @throws Exception In case of error.
+     */
+    @Test
+    void exportsEnvWithRefsForShellExpansion() throws Exception {
+        final Agent agent = new StartsRequest(
+            new Profile.Fixed(
+                new XMLDocument(
+                    new Joined(
+                        "",
+                        "<p><entry key='deploy'><entry key='script'>",
+                        "echo HEY</entry><entry key='env'>",
+                        "<entry key='PATH'>",
+                        "$GOPATH/bin:/usr/local/go/bin:/bin:$PATH</entry>",
+                        "</entry></entry></p>"
+                    ).asString()
+                )
+            )
+        );
+        final Talk talk = new Talk.InFile();
+        talk.modify(
+            new Directives().xpath("/talk")
+                .add("request").attr("id", "abcd")
+                .add("author").set("yegor256").up()
+                .add("type").set("deploy").up()
+                .add("args")
+        );
+        agent.execute(talk);
+        MatcherAssert.assertThat(
+            "Env value with refs should be double-quoted, not single-quoted",
+            talk.read().xpath("//script/text()").get(0),
+            Matchers.allOf(
+                Matchers.containsString(
+                    "export PATH=\"$GOPATH/bin:/usr/local/go/bin:/bin:$PATH\""
+                ),
+                Matchers.not(
+                    Matchers.containsString("export 'PATH=$GOPATH")
+                )
+            )
+        );
+    }
+
+    /**
+     * StartsRequest passes only env values without references to
+     * {@code docker run}, so reference-bearing assignments expand in the
+     * container against its original values instead of the literal ones
+     * injected by docker.
+     *
+     * @throws Exception In case of error.
+     */
+    @Test
+    void dropsReferenceEnvsFromDockerVars() throws Exception {
+        final Agent agent = new StartsRequest(
+            new Profile.Fixed(
+                new XMLDocument(
+                    new Joined(
+                        "",
+                        "<p><entry key='deploy'><entry key='script'>",
+                        "echo HEY</entry></entry>",
+                        "<entry key='env'>",
+                        "<entry key='FOO'>1</entry>",
+                        "<entry key='PATH'>",
+                        "$GOPATH/bin:/usr/local/go/bin:/bin:$PATH</entry>",
+                        "</entry></p>"
+                    ).asString()
+                )
+            )
+        );
+        final Talk talk = new Talk.InFile();
+        talk.modify(
+            new Directives().xpath("/talk")
+                .add("request").attr("id", "abcd")
+                .add("author").set("yegor256").up()
+                .add("type").set("deploy").up()
+                .add("args")
+        );
+        agent.execute(talk);
+        MatcherAssert.assertThat(
+            "Literal env reaches docker run, reference-bearing env does not",
+            talk.read().xpath("//script/text()").get(0),
+            Matchers.allOf(
+                Matchers.containsString("--env=FOO=1"),
+                Matchers.not(
+                    Matchers.containsString("--env=PATH=")
+                )
+            )
+        );
+    }
+
+    /**
+     * StartsRequest escapes the whole export argument when the name is not
+     * a valid shell identifier, so it stays a literal, exactly like before.
+     *
+     * @throws Exception In case of error.
+     */
+    @Test
+    void escapesEnvNamesThatAreNotIdentifiers() throws Exception {
+        final Agent agent = new StartsRequest(
+            new Profile.Fixed(
+                new XMLDocument(
+                    new Joined(
+                        "",
+                        "<p><entry key='deploy'><entry key='script'>",
+                        "echo HEY</entry><entry key='env'>",
+                        "<entry key='BAD NAME'>v</entry>",
+                        "</entry></entry></p>"
+                    ).asString()
+                )
+            )
+        );
+        final Talk talk = new Talk.InFile();
+        talk.modify(
+            new Directives().xpath("/talk")
+                .add("request").attr("id", "abcd")
+                .add("author").set("yegor256").up()
+                .add("type").set("deploy").up()
+                .add("args")
+        );
+        agent.execute(talk);
+        MatcherAssert.assertThat(
+            "Export with a non-identifier name stays escaped as a whole",
+            talk.read().xpath("//script/text()").get(0),
+            Matchers.allOf(
+                Matchers.containsString("export '\\''BAD NAME=v'\\'''"),
+                Matchers.not(
+                    Matchers.containsString("export BAD NAME=")
+                )
+            )
+        );
+    }
+
+    /**
+     * StartsRequest expands the PATH example from the issue in the
+     * container: with {@code as_root=true} the export reads the original
+     * image PATH, because docker does not inject the literal configured
+     * value anymore.
+     *
+     * @param temp Temporary folder for talk
+     * @param jobtemp Temporary folder for job
+     * @throws Exception In case of error.
+     */
+    @Test
+    void expandsPathRefsAgainstOriginalContainerEnv(
+        @TempDir final Path temp,
+        @TempDir final Path jobtemp
+    ) throws Exception {
+        final File repo = this.repo(temp);
+        final Agent agent = new StartsRequest(
+            new Profile.Fixed(
+                new XMLDocument(
+                    new Joined(
+                        "",
+                        "<p><entry key='docker'>",
+                        "<entry key='as_root'>true</entry></entry>",
+                        "<entry key='env'><entry key='PATH'>",
+                        "$GOPATH/bin:/usr/local/go/bin:/bin:$PATH</entry>",
+                        "</entry><entry key='deploy'>",
+                        "<entry key='script'>echo \"FINAL-PATH: $PATH\"</entry></entry></p>"
+                    ).asString()
+                )
+            )
+        );
+        final Talk talk = new Talk.InFile();
+        talk.modify(
+            new Directives().xpath("/talk")
+                .add("request").attr("id", "abcd")
+                .add("author").set("yegor256").up()
+                .add("type").set("deploy").up()
+                .add("args")
+                .add("arg").attr("name", "head").set(repo.toString()).up()
+                .add("arg").attr("name", "head_branch")
+                .set(StartsRequestTest.HEAD_BRANCH)
+                .up()
+        );
+        agent.execute(talk);
+        talk.modify(
+            new Directives().xpath("/talk/daemon/script").set(
+                new Joined(
+                    System.lineSeparator(),
+                    talk.read().xpath("/talk/daemon/script/text()").get(0),
+                    "cd ..",
+                    "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                    "export GOPATH=/go",
+                    "while IFS= read -r line; do export \"${line%%=*}\"=\"${line#*=}\"; done < denvs.txt",
+                    "mkdir -p rhome/repo",
+                    "sed \"s|/home/r|$PWD/rhome|g\" script.sh > rscript.sh",
+                    "bash rscript.sh"
+                ).asString()
+            )
+        );
+        MatcherAssert.assertThat(
+            "PATH should expand against the original container value",
+            this.exec(talk, jobtemp),
+            Matchers.allOf(
+                Matchers.containsString(
+                    "FINAL-PATH: /go/bin:/usr/local/go/bin:/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                ),
+                Matchers.not(
+                    Matchers.containsString("DOCKER-ENV: PATH=")
+                )
+            )
+        );
+    }
+
+    /**
+     * StartsRequest exports dollar expressions that are not variable
+     * references literally: command substitutions and positional
+     * parameters in env values stay text, while backticks stay neutralized.
+     *
+     * @param temp Temporary folder for talk
+     * @param jobtemp Temporary folder for job
+     * @throws Exception In case of error.
+     */
+    @Test
+    void exportsNonReferenceDollarsLiterally(
+        @TempDir final Path temp,
+        @TempDir final Path jobtemp
+    ) throws Exception {
+        final File repo = this.repo(temp);
+        final Agent agent = new StartsRequest(
+            new Profile.Fixed(
+                new XMLDocument(
+                    new Joined(
+                        "",
+                        "<p><entry key='deploy'><entry key='script'>",
+                        "echo \"CMD=[${CMD}] TAG=[${TAG}] TICK=[${TICK}]\"",
+                        "</entry><entry key='env'>",
+                        "<entry key='CMD'>$(echo HACKED)</entry>",
+                        "<entry key='TAG'>v$1x</entry>",
+                        "<entry key='TICK'>q`t`w</entry>",
+                        "</entry></entry></p>"
+                    ).asString()
+                )
+            )
+        );
+        final Talk talk = new Talk.InFile();
+        talk.modify(
+            new Directives().xpath("/talk")
+                .add("request").attr("id", "abcd")
+                .add("author").set("yegor256").up()
+                .add("type").set("deploy").up()
+                .add("args")
+                .add("arg").attr("name", "head").set(repo.toString()).up()
+                .add("arg").attr("name", "head_branch")
+                .set(StartsRequestTest.HEAD_BRANCH)
+                .up()
+        );
+        agent.execute(talk);
+        talk.modify(
+            new Directives().xpath("/talk/daemon/script").set(
+                new Joined(
+                    System.lineSeparator(),
+                    talk.read().xpath("/talk/daemon/script/text()").get(0),
+                    "cd ..",
+                    "mkdir -p rhome/repo",
+                    "sed \"s|/home/r|$PWD/rhome|g\" script.sh > rscript.sh",
+                    "bash rscript.sh"
+                ).asString()
+            )
+        );
+        MatcherAssert.assertThat(
+            "Non-reference dollar expressions should stay literal",
+            this.exec(talk, jobtemp),
+            Matchers.allOf(
+                Matchers.containsString("CMD=[$(echo HACKED)]"),
+                Matchers.containsString("TAG=[v$1x]"),
+                Matchers.containsString("TICK=[q`t`w]"),
+                Matchers.not(
+                    Matchers.containsString("CMD=[HACKED]")
+                )
+            )
+        );
+    }
+
+    /**
+     * StartsRequest keeps supported braced references like {@code ${REF}}
+     * expandable by the shell in the container.
+     *
+     * @param temp Temporary folder for talk
+     * @param jobtemp Temporary folder for job
+     * @throws Exception In case of error.
+     */
+    @Test
+    void expandsBracedRefsInContainer(
+        @TempDir final Path temp,
+        @TempDir final Path jobtemp
+    ) throws Exception {
+        final File repo = this.repo(temp);
+        final Agent agent = new StartsRequest(
+            new Profile.Fixed(
+                new XMLDocument(
+                    new Joined(
+                        "",
+                        "<p><entry key='deploy'><entry key='script'>",
+                        "echo \"BIN=[${BIN}]\"</entry>",
+                        "<entry key='env'><entry key='BIN'>",
+                        "${GOPATH}/bin</entry></entry></entry></p>"
+                    ).asString()
+                )
+            )
+        );
+        final Talk talk = new Talk.InFile();
+        talk.modify(
+            new Directives().xpath("/talk")
+                .add("request").attr("id", "abcd")
+                .add("author").set("yegor256").up()
+                .add("type").set("deploy").up()
+                .add("args")
+                .add("arg").attr("name", "head").set(repo.toString()).up()
+                .add("arg").attr("name", "head_branch")
+                .set(StartsRequestTest.HEAD_BRANCH)
+                .up()
+        );
+        agent.execute(talk);
+        talk.modify(
+            new Directives().xpath("/talk/daemon/script").set(
+                new Joined(
+                    System.lineSeparator(),
+                    talk.read().xpath("/talk/daemon/script/text()").get(0),
+                    "cd ..",
+                    "export GOPATH=/go",
+                    "mkdir -p rhome/repo",
+                    "sed \"s|/home/r|$PWD/rhome|g\" script.sh > rscript.sh",
+                    "bash rscript.sh"
+                ).asString()
+            )
+        );
+        MatcherAssert.assertThat(
+            "Braced reference should stay expandable in the container",
+            this.exec(talk, jobtemp),
+            Matchers.containsString("BIN=[/go/bin]")
+        );
+    }
+
+    /**
      * StartsRequest can start a request.
      *
      * @param temp Temporary folder for talk
@@ -471,6 +808,13 @@ final class StartsRequestTest {
                         "set -e",
                         "set -o pipefail",
                         "function docker {",
+                        "  local a",
+                        "  for a in \"$@\"; do",
+                        "    if [[ \"$a\" == --env=* ]]; then",
+                        "      echo \"DOCKER-ENV: ${a#--env=}\"",
+                        "      printf '%s\\n' \"${a#--env=}\" >> denvs.txt",
+                        "    fi",
+                        "  done",
                         "  for (( i=1; i<=$#; i++ )); do",
                         "    echo \"DOCKER-$i: ${!i}\"",
                         "  done",

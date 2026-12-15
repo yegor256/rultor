@@ -22,6 +22,7 @@ import java.util.Objects;
 import lombok.EqualsAndHashCode;
 import lombok.ToString;
 import org.apache.commons.io.IOUtils;
+import org.cactoos.iterable.Filtered;
 import org.cactoos.iterable.Joined;
 import org.cactoos.iterable.Mapped;
 import org.cactoos.list.ListOf;
@@ -198,9 +199,12 @@ public final class StartsRequest extends AbstractAgent {
                             "--env=%s",
                             input.replace(System.lineSeparator(), " ")
                         ),
-                        docker.envs(
-                            new MapOf<>(
-                                new ListOf<>(entries)
+                        new Filtered<>(
+                            input -> input.indexOf('$') < 0,
+                            docker.envs(
+                                new MapOf<>(
+                                    new ListOf<>(entries)
+                                )
                             )
                         )
                     )
@@ -286,9 +290,95 @@ public final class StartsRequest extends AbstractAgent {
     private static Iterable<String> export(final Iterable<String> envs) {
         final Collection<String> lines = new ArrayList<>(4);
         for (final String env : envs) {
-            lines.add(String.format("export %s", Ssh.escape(env)));
+            lines.add(String.format("export %s", StartsRequest.exportable(env)));
             lines.add(";");
         }
         return lines;
+    }
+
+    private static String exportable(final String env) {
+        final int split = env.indexOf('=');
+        final String result;
+        if (split < 0) {
+            result = Ssh.escape(env);
+        } else if (StartsRequest.identifier(env.substring(0, split))) {
+            result = String.format(
+                "%s=\"%s\"",
+                env.substring(0, split),
+                StartsRequest.quoted(env.substring(split + 1))
+            );
+        } else {
+            result = Ssh.escape(env);
+        }
+        return result;
+    }
+
+    private static boolean identifier(final String name) {
+        boolean valid = !name.isEmpty() && StartsRequest.head(name.charAt(0));
+        for (int pos = 1; valid && pos < name.length(); ++pos) {
+            valid = StartsRequest.tail(name.charAt(pos));
+        }
+        return valid;
+    }
+
+    private static boolean head(final char chr) {
+        return StartsRequest.letter(chr) || chr == '_';
+    }
+
+    private static boolean letter(final char chr) {
+        return chr >= 'a' && chr <= 'z' || chr >= 'A' && chr <= 'Z';
+    }
+
+    private static boolean tail(final char chr) {
+        return StartsRequest.head(chr) || chr >= '0' && chr <= '9';
+    }
+
+    private static String quoted(final String value) {
+        final StringBuilder text = new StringBuilder(value.length() + 2);
+        int pos = 0;
+        while (pos < value.length()) {
+            final char chr = value.charAt(pos);
+            if (chr == '$' && StartsRequest.reference(value, pos)) {
+                text.append(chr);
+            } else if (chr == '$' || chr == '"' || chr == '`') {
+                text.append('\\').append(chr);
+            } else if (chr == '\\') {
+                text.append(StartsRequest.backslash(value, pos));
+            } else {
+                text.append(chr);
+            }
+            ++pos;
+        }
+        return text.toString();
+    }
+
+    private static String backslash(final String value, final int pos) {
+        final String result;
+        if (pos + 1 < value.length()
+            && StartsRequest.masked(value.charAt(pos + 1))) {
+            result = "\\";
+        } else {
+            result = "\\\\";
+        }
+        return result;
+    }
+
+    private static boolean masked(final char chr) {
+        return chr == '$' || chr == '"' || chr == '`' || chr == '\\';
+    }
+
+    private static boolean reference(final String value, final int pos) {
+        final int next = pos + 1;
+        final boolean ref;
+        if (next >= value.length()) {
+            ref = false;
+        } else if (value.charAt(next) == '{') {
+            final int end = value.indexOf('}', next + 1);
+            ref = end > next + 1
+                && StartsRequest.identifier(value.substring(next + 1, end));
+        } else {
+            ref = StartsRequest.head(value.charAt(next));
+        }
+        return ref;
     }
 }
