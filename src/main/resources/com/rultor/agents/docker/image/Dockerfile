@@ -7,7 +7,8 @@ LABEL Description="This is the image holding the Rultor build runner infrastruct
 
 # Basics
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    bsdextrautils locales openssh-server && rm -rf /var/lib/apt/lists/*
+    bsdextrautils=2.41.3-3ubuntu2 locales=2.43-2ubuntu2 \
+    openssh-server=1:10.2p1-2ubuntu3 && rm -rf /var/lib/apt/lists/*
 
 # UTF-8 locale
 RUN locale-gen en_US en_US.UTF-8
