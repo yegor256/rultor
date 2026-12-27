@@ -9,6 +9,7 @@ import com.jcabi.xml.XMLDocument;
 import com.rultor.spi.Agent;
 import com.rultor.spi.Profile;
 import com.rultor.spi.Talk;
+import java.net.InetAddress;
 import org.cactoos.text.Joined;
 import org.hamcrest.MatcherAssert;
 import org.junit.jupiter.api.Assertions;
@@ -60,11 +61,16 @@ final class RegistersShellTest {
                 .add("script").set("test")
         );
         agent.execute(talk);
+        // The expected IP is resolved the same way RegistersShell does it,
+        // so the assertion accepts either address family (IPv4 or IPv6,
+        // depending on the JVM's java.net.preferIPv6Addresses setting),
+        // while still rejecting the raw hostname.
+        final String ip = InetAddress.getByName(host).getHostAddress();
         MatcherAssert.assertThat(
             "All data should be saved to shell",
             talk.read(),
             XhtmlMatchers.hasXPaths(
-                "/talk/shell[@id='abcd']/host[.='127.0.0.1']",
+                String.format("/talk/shell[@id='abcd']/host[.='%s']", ip),
                 String.format("/talk/shell[@id='abcd']/port[.='%d']", port),
                 String.format("/talk/shell[@id='abcd']/login[.='%s']", login),
                 "/talk/shell[@id='abcd']/key[.='def-key']"
