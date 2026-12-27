@@ -113,9 +113,19 @@ not only on failing tests, but also on style violations.
 
 Integration tests (files named `*ITCase.java`, executed by the
 [maven-failsafe-plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/))
-start real Docker containers, which means a running
-[Docker](https://docs.docker.com/get-docker/) daemon is required on
-your machine.
+start real Docker containers, but the Docker work in
+`StartsDaemonITCase`, `EndsDaemonITCase`, `TailITCase` and
+`ArchivesDaemonITCase` is skipped unless you opt in with
+`-Drun-docker-tests=true`.
+The opt-in execution needs a running
+[Docker](https://docs.docker.com/get-docker/) daemon on your machine:
+
+```bash
+mvn clean install -Pqulice -Drun-docker-tests=true
+```
+
+Without this opt-in, `mvn clean install -Pqulice` builds and tests
+everything except the Docker coverage, even when the daemon is up.
 To skip all tests, add `-DskipTests`.
 
 [1]: http://www.yegor256.com/2014/07/24/rultor-automated-merging.html
