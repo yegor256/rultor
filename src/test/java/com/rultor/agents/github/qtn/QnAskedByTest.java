@@ -5,6 +5,7 @@
 package com.rultor.agents.github.qtn;
 
 import com.jcabi.github.Comment;
+import com.jcabi.github.GitHub;
 import com.jcabi.github.Issue;
 import com.jcabi.github.Repo;
 import com.jcabi.github.mock.MkGitHub;
@@ -189,5 +190,48 @@ final class QnAskedByTest {
             ).length - 1,
             Matchers.equalTo(1)
         );
+    }
+
+    /**
+     * QnAskedBy can let an author whose login is in the commander list
+     * only with a different letter case reach the wrapped question, since
+     * the authorization reads the original collection and the duplicates
+     * are removed only when the denied message is rendered (#1085).
+     *
+     * @throws Exception In case of error.
+     */
+    @Test
+    void letsMixedCaseAuthorReachWrappedQuestion() throws Exception {
+        final MkGitHub github = new MkGitHub();
+        final Repo repo = github.randomRepo();
+        final Issue issue = repo.issues().create("needs", "deployment");
+        final String action = "deploy";
+        final GitHub author = github.relogin("user2");
+        author.repos().get(repo.coordinates()).issues()
+            .get(issue.number()).comments().post(action);
+        final Comment.Smart comment = new Comment.Smart(
+            issue.comments().get(1)
+        );
+        final Question question = Mockito.mock(Question.class);
+        final QnAskedBy qab = new QnAskedBy(
+            new Profile.Fixed(
+                new XMLDocument(
+                    new Joined(
+                        "",
+                        "<p><entry key='architect'><item>user2</item></entry>",
+                        "<entry key='deploy'><entry key='commanders'>",
+                        "<item>User2</item></entry></entry></p>"
+                    ).asString()
+                )
+            ),
+            String.format(
+                "/p/entry[@key='%s']/entry[@key='commanders']/item/text()",
+                action
+            ),
+            question
+        );
+        final URI home = new URI("#1");
+        qab.understand(comment, home);
+        Mockito.verify(question).understand(comment, home);
     }
 }
