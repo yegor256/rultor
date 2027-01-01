@@ -434,6 +434,7 @@
     <dependency>
       <groupId>net.sf.saxon</groupId>
       <artifactId>Saxon-HE</artifactId>
+      <!-- Saxon 13 requires Java 17; keep the Java 11 compatible release. -->
       <version>12.10</version>
       <scope>runtime</scope>
     </dependency>
