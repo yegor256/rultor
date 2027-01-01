@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.ResourceBundle;
 import lombok.EqualsAndHashCode;
 import lombok.ToString;
@@ -93,26 +94,48 @@ public final class QnAskedBy implements Question {
         return req;
     }
 
+    /**
+     * Renders the logins for the denied message: the bot is excluded
+     * first and only then the remaining logins are deduplicated, so the
+     * authorization never sees a shortened collection.
+     * @param logins Logins allowed to command
+     * @param excluded Login of the bot to exclude
+     * @return Delimited list of @mentions
+     */
     private static String commandersAsDelimitedList(final Collection<String> logins,
         final String excluded) {
+        final Collection<String> unique = new LinkedHashSet<>(0);
+        for (final String login : new Filtered<>(
+            name -> !excluded.equals(name), logins
+        )) {
+            if (unique.stream()
+                .noneMatch(name -> name.equalsIgnoreCase(login))) {
+                unique.add(login);
+            }
+        }
         return new Joined(
             ", ",
             new Mapped<>(
                 input -> String.format("@%s", input),
-                new Filtered<>(
-                    login -> !excluded.equals(login),
-                    logins
-                )
+                unique
             )
         ).toString();
     }
 
+    /**
+     * Every login allowed to command, in its original letter case and
+     * without deduplication, so {@code contains()} checks the same
+     * collection the profile configures.
+     * @param repo Repo
+     * @return All commander logins, possibly duplicated
+     * @throws IOException If fails
+     */
     private Collection<String> commanders(final Repo repo) throws IOException {
-        final Collection<String> logins = new ArrayList<>(0);
         final XML xml = this.profile.read();
-        logins.addAll(new Crew(repo).names());
-        logins.addAll(xml.xpath(this.xpath));
-        logins.addAll(xml.xpath("/p/entry[@key='architect']/item/text()"));
-        return logins;
+        final Collection<String> all = new ArrayList<>(0);
+        all.addAll(new Crew(repo).names());
+        all.addAll(xml.xpath(this.xpath));
+        all.addAll(xml.xpath("/p/entry[@key='architect']/item/text()"));
+        return all;
     }
 }
